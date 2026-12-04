@@ -1,137 +1,169 @@
-# Weblab 2: authentication and authorization in Apache
+# Weblab 3: secure web access (HTTPS in Apache)
 
-This lab continues [weblab-1](https://github.com/bgarciaa181/weblab-1). I use the same two virtual machines:
+This lab continues [weblab-2](https://github.com/bgarciaa181/weblab-2). I use the same two virtual machines:
 
 - `dns`: the DNS server, `ns1.olimpo.test` (192.168.57.10)
-- `web`: the web server, `mercurio.olimpo.test` (192.168.57.11), with the site `apolo.olimpo.test`
+- `web`: the web server, `mercurio.olimpo.test` (192.168.57.11), with the sites `apolo.olimpo.test` and `atenea.olimpo.test`
 
-The host IP in the lab network is 192.168.57.1.
+In this lab both sites use HTTPS with a self-signed certificate, and HTTP is redirected to HTTPS.
 
 ## How to run it
 
 ```
 vagrant up
-hurl --test tests/test-weblab2.hurl
+hurl --test tests/test-weblab3.hurl
 ```
+
+I need Hurl on the host to run the tests. On Windows I installed it with:
+
+```
+winget install Orange-OpenSource.Hurl
+```
+
+After the installation I had to open a new terminal, so the `hurl` command is found.
 
 ## Files
 
 - `Vagrantfile`: the Vagrant project with the two machines.
-- `apache2-provision.sh`: configures Apache and creates the user for `/privado`.
-- `dns-provision.sh`: configures the DNS server and installs `curl`.
-- `files/`: configuration files and the web pages (`privado`, `solo-ip`, `solo-dominio`).
-- `tests/test-weblab2.hurl`: the Hurl tests.
+- `apache2-provision.sh`: configures the firewall, the certificate and Apache.
+- `dns-provision.sh`: configures the DNS server.
+- `files/mercurio.olimpo.test/`: the Apache configuration files, including `olimpo.cnf` (for the certificate) and the two `.ssl.conf` files.
+- `files/apolo.olimpo.test/` and `files/atenea.olimpo.test/`: the web pages.
+- `tests/test-weblab3.hurl`: the Hurl tests of this lab.
+- `tests/test-weblab2.hurl`: the tests of the previous lab. They give `302` now, because of the redirect to HTTPS.
 - `img/`: the screenshots of this README.
 
-## 1. Basic authentication with .htaccess
+## 1. Firewall
 
-The directory `/privado` of `apolo.olimpo.test` asks for a user and a password.
+I installed `ufw` and allowed the ports for SSH, HTTP and HTTPS, then I enabled it.
 
-First I added a `<Directory>` block in the site configuration, so `.htaccess` can configure the authentication:
+The lab says to use the profile "Apache Full", but it does not exist in Debian. So I used `ufw allow http` and `ufw allow https`.
+
+![ufw status](img/ufw-status.png)
+
+## 2. The self-signed certificate
+
+First I ran `openssl` and typed the data by hand. The Common Name is `*.olimpo.test`, so the certificate is valid for the two sites.
+
+![Data of the certificate](img/openssl-req-datos.png)
+
+After that I used the second way of the lab: a configuration file, `olimpo.cnf`. It has the data and also the Subject Alternative Name (SAN), which modern browsers need.
+
+![The file olimpo.cnf](img/olimpo-cnf.png)
+
+I created the key and the certificate with this file. I used `sudo` because the files go to `/etc/ssl`.
+
+![Creating the key and the certificate](img/openssl-config.png)
+
+Then I checked that the SAN is in the certificate:
+
+![SAN of the certificate](img/san-verificacion.png)
+
+Finally I set the owner and the permissions. The private key is `root:ssl-cert` with permission 640, and the certificate is `root:root` with permission 644.
+
+![Owner and permissions](img/permisos-clave-certificado.png)
+
+## 3. Apache with SSL: apolo
+
+I used the file `apolo.olimpo.test.ssl.conf` of the lab. It has the virtual host on port 443, the certificate and the key, and `SSLRequireSSL` in the directory.
+
+![apolo.olimpo.test.ssl.conf](img/apolo-ssl-conf.png)
+
+I enabled the module `ssl` and the site, and then I checked the syntax and reloaded Apache.
+
+![Configtest and reload](img/apolo-configtest-reload.png)
+
+When I open `https://apolo.olimpo.test` the browser shows a warning. This is normal with a self-signed certificate, because no certificate authority signed it.
+
+![Warning in the browser](img/https-apolo-aviso.png)
+
+In the advanced options I can continue to the site:
+
+![Advanced options](img/https-apolo-avanzado.png)
+
+And the page opens by HTTPS:
+
+![apolo by HTTPS](img/https-apolo-pagina.png)
+
+## 4. Redirect from HTTP to HTTPS
+
+In the old file `apolo.olimpo.test.conf` I added this line in the virtual host of port 80:
 
 ```
-<Directory /var/www/apolo.olimpo.test/privado>
-    AllowOverride AuthConfig
-    Require all granted
-</Directory>
+Redirect / https://apolo.olimpo.test/
 ```
 
-Then I checked the syntax and reloaded Apache.
+I checked it, reloaded Apache and looked for the line in the file:
 
-![Configtest and reload](img/privado-configtest.png)
+![Redirect in the configuration](img/apolo-redirect-conf.png)
 
-I created the password file outside the public directory, with the user `alumno`. The file belongs to `root:www-data` and has permission 640.
+If I type `http://apolo.olimpo.test` in the browser...
 
-![Creating the user alumno](img/privado-htpasswd.png)
+![Address with http](img/redireccion-apolo-http.png)
 
-The `.htaccess` file inside `privado`:
+...it goes to `https://apolo.olimpo.test` alone:
 
-![The .htaccess file](img/privado-htaccess.png)
+![Redirected to https](img/redireccion-apolo.png)
 
-Now I check the access. Without credentials the server answers `401 Unauthorized`:
+## 5. atenea.olimpo.test
 
-![Request without credentials](img/privado-401.png)
+I did the same for `atenea.olimpo.test`. The lab does not give the file, so I copied the one of apolo and changed the name and the `DocumentRoot`.
 
-With the right user and password it answers `200 OK` and shows the page:
+![atenea.olimpo.test.ssl.conf](img/atenea-ssl-conf.png)
 
-![Request with the right password](img/privado-200.png)
+I copied the file and enabled the site:
 
-With a wrong password it answers `401` again:
+![Enabling atenea](img/atenea-a2ensite.png)
 
-![Request with a wrong password](img/privado-mala-contrasena.png)
+I added the line `Redirect / https://atenea.olimpo.test/` to `atenea.olimpo.test.conf`, and I checked and reloaded Apache:
 
-## 2. Restrict a page by IP
+![Redirect of atenea](img/atenea-redirect-conf.png)
 
-The page `solo-ip` must be blocked for the host (192.168.57.1), but it must work for the rest of IPs, like the DNS server (192.168.57.10). The restriction is only for this directory, not for the whole site.
+In the browser it works like apolo. First the warning:
 
-I created the page:
+![Warning of atenea](img/https-atenea-aviso.png)
 
-![Creating the page solo-ip](img/solo-ip-pagina.png)
+Then the page by HTTPS:
 
-In the site configuration I used `<RequireAll>` with `Require not ip`. The block of `solo-ip` is the first one in this screenshot:
+![atenea by HTTPS](img/https-atenea-pagina.png)
 
-![Configuration of solo-ip and solo-dominio](img/solo-config.png)
+And the redirect, from `http://` to `https://`:
 
-Then I checked the syntax and reloaded Apache:
+![Address with http](img/redireccion-atenea-http.png)
 
-![Configtest and reload](img/solo-ip-configtest.png)
+![Redirected to https](img/redireccion-atenea.png)
 
-From the host the answer is `403 Forbidden`. I use the `Host` header so Apache chooses the right virtual host:
+## 6. Automation with scripts
 
-![Request from the host](img/solo-ip-403.png)
+I did not use Ansible. The script `apache2-provision.sh` does all the work when I run `vagrant up`:
 
-From the DNS server the answer is `200 OK`:
+- It copies the Apache configuration and enables the sites of the previous lab.
+- It installs `ufw`, allows SSH, HTTP and HTTPS, and enables the firewall. I use `ufw --force enable` so it does not ask a question.
+- It enables the module `ssl` and creates the key and the certificate with `olimpo.cnf`. In the script I use the full path of the file, `/vagrant/files/mercurio.olimpo.test/olimpo.cnf`.
+- It sets the owner and the permissions of the key and the certificate.
+- It copies the two `.ssl.conf` files and enables the two SSL sites.
+- At the end it restarts Apache.
 
-![Request from the DNS server](img/solo-ip-200.png)
+I tested it with a clean `vagrant up`, and at the end Apache was `active (running)`.
 
-## 3. Restrict a page by domain
+## 7. Tests with Hurl
 
-The page `solo-dominio` must be blocked for computers of the domain `olimpo.test`, like the DNS server. Apache needs the reverse DNS to know the domain of the client, so first I checked it from the web server.
+The file `tests/test-weblab3.hurl` has four tests, and all of them run from the host:
 
-The IP of the DNS server resolves to `ns1.olimpo.test`:
+1. `http://` to apolo gives `302` and the header `Location` is `https://apolo.olimpo.test/`.
+2. `https://` to apolo gives `200`.
+3. `http://` to atenea gives `302` and the header `Location` is `https://atenea.olimpo.test/`.
+4. `https://` to atenea gives `200`.
 
-![Reverse resolution](img/solo-dominio-reverse.png)
+The certificate is self-signed, so the HTTPS tests use `insecure: true`. If not, Hurl does not accept the certificate. As in the previous lab, I use the IP and the `Host` header.
 
-And that name resolves back to 192.168.57.10:
+They all pass:
 
-![Direct resolution](img/solo-dominio-directa.png)
+![Hurl tests](img/hurl-weblab3.png)
 
-In the configuration I used `<RequireAll>` with `Require not host olimpo.test` (the second block of the screenshot above). I checked the syntax and reloaded Apache:
+## Notes
 
-![Configtest and reload](img/solo-dominio-configtest.png)
-
-From the DNS server (it is in `olimpo.test`) the answer is `403 Forbidden`:
-
-![Request from the DNS server](img/solo-dominio-403.png)
-
-From the host (it is not in `olimpo.test`) the answer is `200 OK`:
-
-![Request from the host](img/solo-dominio-200.png)
-
-## 4. Automation with scripts
-
-I did not need Ansible. The Vagrant provision scripts do all the work:
-
-- The site configuration and the pages are in `files/`. The pages are in a synced folder, and `apache2-provision.sh` copies the Apache configuration.
-- `apache2-provision.sh` also creates the user `alumno` and sets the owner and the permissions of the password file. For this I use `htpasswd -cbB`, so it does not ask for the password.
-- `dns-provision.sh` installs `curl` on the DNS server.
-
-The password of the lab user is only for this lab.
-
-In the output of `vagrant up` we can see that the user is created and Apache starts:
-
-![Output of vagrant up](img/script-provision.png)
-
-## 5. Tests with Hurl
-
-The file `tests/test-weblab2.hurl` has five tests, and all of them run from the host:
-
-1. `/privado/` without credentials gives `401`.
-2. `/privado/` with the right user and password gives `200`.
-3. `/privado/` with a wrong password gives `401`.
-4. `/solo-ip/` gives `403`.
-5. `/solo-dominio/` gives `200`.
-
-I ran them after a clean `vagrant up` and they all passed:
-
-![Hurl tests](img/hurl-tests.png)
+- The lab uses two names for the key and the certificate (`olimpo.key` and `olimpo.test.key`). I used `olimpo.test.key` and `olimpo.test.crt` everywhere, like in the `olimpo.cnf` part.
+- The lab says `-days 365` in one place and `-days 825` in the command with `olimpo.cnf`. I used 825, like in that command.
+- To open the sites in the browser of my Windows laptop I added a line to the `hosts` file: `192.168.57.11 apolo.olimpo.test atenea.olimpo.test`, because my laptop does not use the lab DNS server.
+- I cloned the repository on Windows, and Git changed the line endings of the files. Linux did not read them well, so I added a `.gitattributes` file to keep the Linux line endings.
